@@ -1,0 +1,28 @@
+{
+  "name": "dashboard-vps",
+  "version": "2.0.0",
+  "description": "Dashboard VPS avec architecture moderne (React + TypeScript)",
+  "scripts": {
+    "install:all": "cd backend && npm ci && cd ../frontend && npm ci",
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd frontend && npm run dev",
+    "dev:frontend:vps": "cd frontend && npm run dev:vps",
+    "dev": "concurrently -n backend,frontend -c blue,magenta \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "build:backend": "cd backend && npm run build",
+    "build:frontend": "cd frontend && npm run build",
+    "build:all": "npm run build:backend && npm run build:frontend",
+    "start:backend": "cd backend && npm start"
+  },
+  "keywords": [
+    "vps",
+    "dashboard",
+    "react",
+    "typescript",
+    "pm2"
+  ],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}

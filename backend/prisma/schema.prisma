@@ -1,0 +1,277 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                        String   @id @default(auto()) @map("_id") @db.ObjectId
+  username                  String   @unique
+  email                     String   @unique
+  password                  String   // Hash bcrypt
+  status                    String   @default("pending") // pending, active, rejected, banned
+  avatar                    String?  // URL de la photo de profil
+  roleId                    String?  @db.ObjectId
+  alertNotificationsEnabled Boolean  @default(true) // Préférence utilisateur pour recevoir les notifications
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
+
+  // Relations
+  role           Role?       @relation(fields: [roleId], references: [id])
+  tickets        Ticket[]
+  ticketMessages TicketMessage[]
+  visits         Visit[]
+  backups        Backup[]
+  auditLogs      AuditLog[]
+  resolvedAlerts Alert[]     @relation("ResolvedAlerts")
+  alertReads     AlertRead[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  name        String   @unique // 'founder', 'admin', 'moderator', 'palworld-manager', etc.
+  displayName String   // Nom affiché : "Fondateur", "Administrateur", "Gestionnaire Palworld"
+  description String?  // Description du rôle
+  color       String   // Couleur du badge (ex: '#FF5733', 'purple', 'blue')
+  icon        String?  // Icône emoji ou nom d'icône
+  priority    Int      @default(50) // Priorité du rôle (plus élevé = plus important)
+  isSystem    Boolean  @default(false) // Rôle système (non supprimable)
+  isDefault   Boolean  @default(false) // Rôle par défaut pour nouveaux utilisateurs
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  permissions RolePermission[]
+  users       User[]
+
+  @@index([priority])
+  @@map("roles")
+}
+
+model RolePermission {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  roleId      String   @db.ObjectId
+  resource    String   // 'dashboard', 'server', 'user', 'ticket', 'bot', 'role', etc.
+  action      String   // 'view', 'create', 'edit', 'delete', 'start', 'stop', etc.
+  targetId    String?  // ID spécifique (ex: 'server-palworld') ou null pour tous
+  conditions  String?  // Conditions JSON (ex: "only_own_tickets")
+  
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  
+  @@unique([roleId, resource, action, targetId])
+  @@index([roleId])
+  @@map("role_permissions")
+}
+
+model Backup {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  name        String
+  type        String   // 'server', 'bot', 'database', 'full'
+  targetId    String?  // ID du serveur/bot sauvegardé (null = full)
+  path        String   // Chemin du fichier de sauvegarde
+  size        Int      // Taille en bytes
+  status      String   // 'pending', 'in_progress', 'completed', 'failed'
+  error       String?  // Message d'erreur si échec
+  scheduledAt DateTime // Quand la sauvegarde était planifiée
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdBy   String?  @db.ObjectId // Utilisateur qui a déclenché (null = automatique)
+  
+  user User? @relation(fields: [createdBy], references: [id])
+  
+  @@index([type, targetId])
+  @@index([status])
+  @@map("backups")
+}
+
+model Ticket {
+  id          String      @id @default(auto()) @map("_id") @db.ObjectId
+  title       String
+  description String
+  category    String      @default("autre") // bug, question, autre
+  status      String      @default("open") // open, in_progress, closed
+  createdBy   String      @db.ObjectId
+  messages    TicketMessage[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  // Relations
+  user User @relation(fields: [createdBy], references: [id])
+
+  @@map("tickets")
+}
+
+model TicketMessage {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  ticketId  String   @db.ObjectId
+  content   String
+  authorId  String   @db.ObjectId
+  createdAt DateTime @default(now())
+
+  // Relations
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id])
+
+  @@map("ticket_messages")
+}
+
+model Visit {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String?  @db.ObjectId // null pour les invités
+  ip        String
+  userAgent String?
+  path      String
+  createdAt DateTime @default(now())
+
+  // Relations
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([userId])
+  @@index([path])
+  @@map("visits")
+}
+
+model AuditLog {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @db.ObjectId // Utilisateur qui a effectué l'action
+  action    String   // Type d'action (ex: 'user:create', 'server:start', 'role:assign')
+  resource String   // Ressource concernée ('user', 'role', 'server', 'ticket', 'bot', etc.)
+  targetId String?  // ID de la cible (utilisateur modifié, serveur démarré, etc.)
+  details  String?  // Détails JSON de l'action
+  ip       String?  // Adresse IP de l'utilisateur
+  userAgent String? // User-Agent du navigateur
+  success  Boolean  @default(true) // Action réussie ou échouée
+  error    String?  // Message d'erreur si échec
+  createdAt DateTime @default(now())
+  
+  // Relations
+  user User @relation(fields: [userId], references: [id])
+  
+  @@index([userId, createdAt])        // Recherche par utilisateur + date
+  @@index([action, createdAt])       // Recherche par action + date
+  @@index([resource, createdAt])    // Recherche par ressource + date
+  @@index([createdAt])              // Tri par date
+  @@index([userId, action])          // Recherche utilisateur + action
+  @@index([resource, action])        // Recherche ressource + action
+  @@map("audit_logs")
+}
+
+model Alert {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  type        String   // 'system', 'server', 'bot'
+  severity    String   // 'info', 'warning', 'critical'
+  message     String
+  targetId    String?  // ID du serveur/bot concerné (null pour système)
+  targetName  String?  // Nom du serveur/bot (pour affichage)
+  resolved    Boolean  @default(false)
+  resolvedAt  DateTime?
+  resolvedBy  String?  @db.ObjectId // Utilisateur qui a résolu
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  resolvedByUser User?      @relation("ResolvedAlerts", fields: [resolvedBy], references: [id])
+  readByUsers    AlertRead[]
+  
+  @@index([type, severity])
+  @@index([resolved, createdAt])
+  @@map("alerts")
+}
+
+model AlertRead {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  alertId   String   @db.ObjectId
+  userId    String   @db.ObjectId
+  readAt    DateTime @default(now())
+  
+  alert Alert @relation(fields: [alertId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([alertId, userId])
+  @@map("alert_reads")
+}
+
+model AlertThreshold {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  type        String   // 'system', 'server', 'bot'
+  metric      String   // 'cpu', 'memory', 'disk', 'offline_duration', 'restart_count'
+  warning     Float    // Seuil warning (ex: 80 pour CPU)
+  critical    Float    // Seuil critical (ex: 90 pour CPU)
+  duration    Int      // Durée en secondes avant alerte (ex: 300 pour 5 minutes)
+  enabled     Boolean  @default(true)
+  updatedAt   DateTime @updatedAt
+  
+  @@unique([type, metric])
+  @@map("alert_thresholds")
+}
+
+model ServerMetrics {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  serverId  String   // ID du serveur (ex: hytale-alpha)
+  cpuUsage  Float    // Pourcentage CPU
+  ramUsage  Float    // Pourcentage RAM
+  timestamp DateTime @default(now())
+
+  @@index([serverId, timestamp])
+  @@map("server_metrics")
+}
+
+model GameServer {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  serverId      String   @unique // ID stable pour API (ex: server-sbox, bot-holden-v2)
+  name          String
+  type          String   // sbox, palworld, hytale, teamspeak, project-zomboid, discord-bot
+  category      String   @default("game_server") // bot | game_server | tool
+  manager       String   // pm2 | docker
+  ip            String
+  port          Int
+  autoReboot    Boolean  @default(false)
+  rebootTime    String?  // HH:MM
+  stoppedAt     Int?     // timestamp
+  status        String?  // manual: running, maintenance, planned, paused
+  maintenanceMode Boolean @default(false)
+  maxRam        Int?     // MB
+  maxDisk       Int?     // MB
+
+  // PM2 - logPath déduit de ~/.pm2/logs/{pm2Name}-out.log si null
+  pm2Name       String?
+  logPath       String?  // Optionnel: auto-déduit si null
+  path          String?  // Optionnel pour bots
+  startCommand  String?
+  pidFile       String?
+
+  // Docker
+  containerName String?
+  image         String?
+  volumesPath   String?
+  env           String?  // JSON: Record<string, string>
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@map("game_servers")
+}
+
+// Permissions par entité (serveur/bot) pour un utilisateur
+model EntityPermission {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId        String   @db.ObjectId
+  entityId      String   // serverId du GameServer
+  canViewLogs   Boolean  @default(false)
+  canRestart    Boolean  @default(false)
+  canEditConfig Boolean  @default(false)
+
+  @@unique([userId, entityId])
+  @@index([userId])
+  @@index([entityId])
+  @@map("entity_permissions")
+}
+
